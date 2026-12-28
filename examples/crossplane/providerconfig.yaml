@@ -1,0 +1,89 @@
+# provider-opentofu setup for this module, tested with Crossplane 2.5 and
+# provider-opentofu 1.2.0 (namespaced API, opentofu.m.upbound.io).
+#
+# Install the provider with --timeout above the module's create_timeout: at its
+# default of 20 minutes it kills tofu in the middle of slow VM orders.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: opentofu
+spec:
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              args: ["--timeout=90m"]
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-opentofu
+spec:
+  package: xpkg.upbound.io/upbound/provider-opentofu:v1.2.0
+  runtimeConfigRef:
+    name: opentofu
+---
+# State lives in the Kubernetes backend: a Secret tfstate-<external name>-<suffix>
+# per Workspace, with a lease lock. A backend is required: without one the
+# Workspace never gets past "No state file was found".
+apiVersion: opentofu.m.upbound.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: rancher-nodes
+  namespace: clusters
+spec:
+  configuration: |
+    terraform {
+      backend "kubernetes" {
+        secret_suffix     = "rancher-nodes"
+        namespace         = "clusters"
+        in_cluster_config = true
+      }
+    }
+---
+# The provider's service account keeps the state Secrets and lock leases in the
+# Workspaces' namespace. Its name is the provider revision's:
+#   kubectl -n crossplane-system get pods -l pkg.crossplane.io/provider=provider-opentofu \
+#     -o jsonpath='{.items[0].spec.serviceAccountName}'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: opentofu-state
+  namespace: clusters
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: opentofu-state
+  namespace: clusters
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: opentofu-state
+subjects:
+  - kind: ServiceAccount
+    name: "<provider service account>"
+    namespace: crossplane-system
+---
+# Waldur and Vault credentials, passed to the Workspace as environment variables.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rancher-nodes-credentials
+  namespace: clusters
+type: Opaque
+stringData:
+  WALDUR_API_URL: https://waldur.example.com/api/
+  WALDUR_ACCESS_TOKEN: "<Waldur API token>"
+  VAULT_ADDR: https://vault.example.com
+  VAULT_TOKEN: "<Vault token with the policy in vault.tf>"

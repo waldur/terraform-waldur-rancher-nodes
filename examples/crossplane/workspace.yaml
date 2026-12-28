@@ -1,0 +1,38 @@
+# One Workspace per cluster. Its state is stored under the external name, so keep
+# it stable (the cluster's name): a Workspace recreated under another name starts
+# with an empty state while its VMs stay in Waldur.
+apiVersion: opentofu.m.upbound.io/v1beta1
+kind: Workspace
+metadata:
+  name: demo-nodes
+  namespace: clusters
+  annotations:
+    crossplane.io/external-name: demo
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: rancher-nodes
+  forProvider:
+    source: Remote
+    # A private repository needs git credentials in the ProviderConfig
+    # (spec.credentials, filename .git-credentials).
+    module: git::https://code.opennodecloud.com/waldur/terraform-waldur-rancher-nodes.git?ref=v0.1.0
+    env:
+      - {name: WALDUR_API_URL, secretKeyRef: {name: rancher-nodes-credentials, key: WALDUR_API_URL}}
+      - {name: WALDUR_ACCESS_TOKEN, secretKeyRef: {name: rancher-nodes-credentials, key: WALDUR_ACCESS_TOKEN}}
+      - {name: VAULT_ADDR, secretKeyRef: {name: rancher-nodes-credentials, key: VAULT_ADDR}}
+      - {name: VAULT_TOKEN, secretKeyRef: {name: rancher-nodes-credentials, key: VAULT_TOKEN}}
+      - {name: TERRAFORM_VAULT_SKIP_CHILD_TOKEN, value: "true"}
+    varmap:
+      cluster_name: demo
+      datacenters:
+        dc1:
+          tenant_uuid: "00000000000000000000000000000001"
+      nodes:
+        cp-0: {datacenter: dc1, role: controlplane, flavor: m1.large, image: k8s-node-image, system_disk_gb: 50}
+        w-0: {datacenter: dc1, role: worker, flavor: m1.xlarge, image: k8s-node-image, system_disk_gb: 50, data_disk_gb: 200}
+      rancher_url: https://rancher.example.com
+      vault:
+        address: https://vault.example.com
+        role_name: demo-role
+        token_path: secret/data/k8s/rancher/demo

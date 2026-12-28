@@ -1,0 +1,70 @@
+#!/bin/sh
+# Fetch the Rancher registration token from Vault using AppRole credentials.
+set -eu
+
+VAULT_ADDR="${vault_address}"
+VAULT_SECRET_PATH="${token_path}"
+RANCHER_URL="${rancher_url}"
+# Retry transient failures (connection refused, timeouts, 5xx) while the network
+# settles at first boot, but never wait forever. 4xx answers are not retried.
+CURL_OPTS="--retry 10 --retry-delay 5 --retry-connrefused --connect-timeout 10 --max-time 60"
+
+ROLE_ID=$(cat /etc/vault/role-id)
+SECRET_ID=$(cat /etc/vault/secret-id)
+
+# vault_call <description> <curl args...>: prints the response body on HTTP 200,
+# otherwise reports the status and Vault's error body and exits.
+vault_call() {
+  what="$1"; shift
+  # CURL_OPTS holds several options: it is split into words on purpose.
+  # shellcheck disable=SC2086
+  out=$(curl -sS $${CURL_OPTS} -w '\n%%{http_code}' "$@") || {
+    echo "[ERROR] $${what}: cannot reach Vault at $${VAULT_ADDR}" >&2; exit 1; }
+  code=$(printf '%s\n' "$${out}" | tail -n 1)
+  body=$(printf '%s\n' "$${out}" | sed '$d')
+  if [ "$${code}" != "200" ]; then
+    echo "[ERROR] $${what}: HTTP $${code} from $${VAULT_ADDR}: $${body}" >&2; exit 1
+  fi
+  printf '%s' "$${body}"
+}
+
+# json_string <json> <key>: the first string value of <key>, compact or spaced JSON.
+json_string() {
+  printf '%s' "$1" | grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/'
+}
+
+# Credentials go to curl on stdin or from a file, never on its command line, which
+# any local user can read in the process list.
+umask 077
+HEADERS=$(mktemp)
+trap 'rm -f "$${HEADERS}"' EXIT
+
+LOGIN=$(printf '{"role_id":"%s","secret_id":"%s"}' "$${ROLE_ID}" "$${SECRET_ID}" \
+  | vault_call "Vault AppRole login" "$${VAULT_ADDR}/v1/auth/${approle_backend}/login" --data @-)
+VAULT_TOKEN=$(json_string "$${LOGIN}" client_token)
+[ -n "$${VAULT_TOKEN}" ] || { echo "[ERROR] Vault AppRole login: no client_token in the response" >&2; exit 1; }
+printf 'X-Vault-Token: %s\n' "$${VAULT_TOKEN}" > "$${HEADERS}"
+
+# The SecretID is spent by the login above, so the token read must not give up on
+# the first miss: a node may boot before the token has reached Vault (the
+# composition writes it at its stage S2). Retry for up to ${token_wait_minutes} minutes on
+# any answer but 200; the Vault token from the login outlives that.
+attempt=0
+until SECRET=$(vault_call "Vault read $${VAULT_SECRET_PATH}" "$${VAULT_ADDR}/v1/$${VAULT_SECRET_PATH}" -H @"$${HEADERS}" 2>/tmp/vault-read.err) \
+  && RANCHER_TOKEN=$(json_string "$${SECRET}" ${token_field}) && [ -n "$${RANCHER_TOKEN}" ]; do
+  attempt=$((attempt + 1))
+  if [ "$${attempt}" -ge $((${token_wait_minutes} * 6)) ]; then
+    cat /tmp/vault-read.err >&2 2>/dev/null
+    echo "[ERROR] Vault read $${VAULT_SECRET_PATH}: no ${token_field} after ${token_wait_minutes} minutes" >&2
+    rm -f /tmp/vault-read.err
+    exit 1
+  fi
+  sleep 10
+done
+rm -f /tmp/vault-read.err
+
+mkdir -p /etc/rancher-agent
+printf 'token: %s\nurl: %s\n' "$${RANCHER_TOKEN}" "$${RANCHER_URL}" > /etc/rancher-agent/config.yaml
+echo "[INFO] Rancher registration token written to /etc/rancher-agent/config.yaml"
+
+rm -f /etc/vault/role-id /etc/vault/secret-id

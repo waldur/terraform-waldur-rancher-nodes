@@ -1,0 +1,33 @@
+#!/bin/sh
+# Register this node with Rancher: system-agent-install.sh installs, enables and
+# starts rancher-system-agent, which then receives its plan from Rancher.
+set -eu
+
+CFG=/etc/rancher-agent/config.yaml
+[ -f "$${CFG}" ] || { echo "[ERROR] $${CFG} is missing: the Vault fetch did not succeed" >&2; exit 1; }
+# Passed in the environment, which system-agent-install.sh reads, so the
+# registration token never appears in the process list.
+CATTLE_TOKEN=$(sed -n 's/^token: //p' "$${CFG}")
+CATTLE_SERVER=$(sed -n 's/^url: //p' "$${CFG}")
+if [ -z "$${CATTLE_TOKEN}" ] || [ -z "$${CATTLE_SERVER}" ]; then
+  echo "[ERROR] $${CFG} lacks token or url" >&2
+  exit 1
+fi
+export CATTLE_TOKEN CATTLE_SERVER
+
+INSTALLER=$(mktemp)
+trap 'rm -f "$${INSTALLER}"' EXIT
+curl -fsSL --retry 10 --retry-delay 5 --retry-connrefused --connect-timeout 10 --max-time 120 \
+  "$${CATTLE_SERVER}/system-agent-install.sh" -o "$${INSTALLER}" || {
+  echo "[ERROR] cannot download $${CATTLE_SERVER}/system-agent-install.sh" >&2; exit 1; }
+
+attempt=1
+until sh "$${INSTALLER}" --node-name '${node_name}' ${args}; do
+  [ "$${attempt}" -ge 3 ] && { echo "[ERROR] system-agent-install.sh failed $${attempt} times" >&2; exit 1; }
+  attempt=$((attempt + 1))
+  sleep 15
+done
+
+# The agent is registered: the registration token is no longer needed on disk.
+rm -f "$${CFG}"
+echo "[INFO] rancher-system-agent installed as ${node_name} with roles: ${roles}"
