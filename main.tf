@@ -169,6 +169,9 @@ resource "waldur_openstack_instance" "node" {
     delete = var.delete_timeout
   }
 
+  # Checked before any VM is ordered (quota.tf).
+  depends_on = [terraform_data.tenant_quota]
+
   lifecycle {
     precondition {
       condition     = length(setintersection(local.owned_paths, local.base_paths)) == 0

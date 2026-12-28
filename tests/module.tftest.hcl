@@ -4,8 +4,16 @@
 mock_provider "waldur" {
   mock_data "waldur_openstack_tenant" {
     defaults = {
-      name    = "tenant-a"
-      url     = "https://waldur.example.com/api/openstack-tenants/t1/"
+      name = "tenant-a"
+      url  = "https://waldur.example.com/api/openstack-tenants/t1/"
+      quotas = [
+        { name = "vcpu", limit = 64, usage = 0 },
+        { name = "ram", limit = 131072, usage = 0 },
+        { name = "storage", limit = 1048576, usage = 0 },
+        { name = "instances", limit = 10, usage = 0 },
+        { name = "volumes", limit = 10, usage = 0 },
+        { name = "volumes_size", limit = -1, usage = 0 },
+      ]
       state   = "OK"
       project = "https://waldur.example.com/api/projects/1a2b3c4d5e6f40718293a4b5c6d7e8f9/"
     }
@@ -23,7 +31,7 @@ mock_provider "waldur" {
     defaults = { url = "https://waldur.example.com/api/openstack-security-groups/sg/" }
   }
   mock_data "waldur_openstack_flavor" {
-    defaults = { url = "https://waldur.example.com/api/openstack-flavors/f1/" }
+    defaults = { url = "https://waldur.example.com/api/openstack-flavors/f1/", cores = 4, ram = 8192 }
   }
   mock_data "waldur_openstack_image" {
     defaults = { url = "https://waldur.example.com/api/openstack-images/i1/" }
@@ -522,4 +530,97 @@ run "refuses_shell_characters_in_token_path" {
   }
 
   expect_failures = [var.vault]
+}
+
+run "quota_needs_are_summed_per_datacenter" {
+  command = apply
+
+  assert {
+    condition = terraform_data.tenant_quota["dc1"].input == {
+      instances = 2, volumes = 3, vcpu = 8, ram = 16384, storage = (40 + 40 + 100) * 1024
+    }
+    error_message = "Each node counts its flavor's cores and RAM, its disks in MiB, and one volume per disk."
+  }
+}
+
+run "refuses_nodes_beyond_the_tenant_vcpu_limit" {
+  command = plan
+
+  override_data {
+    target = data.waldur_openstack_tenant.dc
+    values = {
+      state   = "OK"
+      project = "https://waldur.example.com/api/projects/1a2b3c4d5e6f40718293a4b5c6d7e8f9/"
+      url     = "https://waldur.example.com/api/openstack-tenants/t1/"
+      quotas  = [{ name = "vcpu", limit = 6, usage = 0 }]
+    }
+  }
+
+  expect_failures = [terraform_data.tenant_quota]
+}
+
+run "refuses_disks_beyond_the_tenant_storage_limit" {
+  command = plan
+
+  override_data {
+    target = data.waldur_openstack_tenant.dc
+    values = {
+      state   = "OK"
+      project = "https://waldur.example.com/api/projects/1a2b3c4d5e6f40718293a4b5c6d7e8f9/"
+      url     = "https://waldur.example.com/api/openstack-tenants/t1/"
+      quotas  = [{ name = "storage", limit = 100 * 1024, usage = 0 }]
+    }
+  }
+
+  expect_failures = [terraform_data.tenant_quota]
+}
+
+run "unlimited_quotas_pass" {
+  command = plan
+
+  override_data {
+    target = data.waldur_openstack_tenant.dc
+    values = {
+      state   = "OK"
+      project = "https://waldur.example.com/api/projects/1a2b3c4d5e6f40718293a4b5c6d7e8f9/"
+      url     = "https://waldur.example.com/api/openstack-tenants/t1/"
+      quotas  = [{ name = "vcpu", limit = -1, usage = 0 }, { name = "ram", limit = -1, usage = 0 }]
+    }
+  }
+}
+
+run "scale_down_passes_below_a_lowered_limit" {
+  command = plan
+
+  # The tenant runs the cluster's 2 nodes (usage 8 vCPU) and its owner lowered the
+  # limit to 3: shrinking to 1 node (4 vCPU) must stay possible.
+  variables {
+    nodes = {
+      cp-0 = { datacenter = "dc1", role = "controlplane", flavor = "m1.large", image = "os-image", system_disk_gb = 40 }
+    }
+  }
+
+  override_data {
+    target = data.waldur_openstack_tenant.dc
+    values = {
+      state   = "OK"
+      project = "https://waldur.example.com/api/projects/1a2b3c4d5e6f40718293a4b5c6d7e8f9/"
+      url     = "https://waldur.example.com/api/openstack-tenants/t1/"
+      quotas  = [{ name = "vcpu", limit = 3, usage = 8 }]
+    }
+  }
+}
+
+run "tenant_without_quotas_passes" {
+  command = plan
+
+  override_data {
+    target = data.waldur_openstack_tenant.dc
+    values = {
+      state   = "OK"
+      project = "https://waldur.example.com/api/projects/1a2b3c4d5e6f40718293a4b5c6d7e8f9/"
+      url     = "https://waldur.example.com/api/openstack-tenants/t1/"
+      quotas  = null
+    }
+  }
 }
