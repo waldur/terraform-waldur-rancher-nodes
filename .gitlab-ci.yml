@@ -1,0 +1,57 @@
+stages:
+  - lint
+  - test
+
+variables:
+  TOFU_IMAGE: ghcr.io/opentofu/opentofu:1.10
+  TF_PLUGIN_CACHE_DIR: $CI_PROJECT_DIR/.plugin-cache
+
+.tofu:
+  image:
+    name: $TOFU_IMAGE
+    entrypoint: [""]
+  cache:
+    key: tofu-plugins
+    paths: [.plugin-cache/]
+  before_script:
+    - mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+fmt:
+  extends: .tofu
+  stage: lint
+  script:
+    - tofu fmt -check -recursive -diff
+
+validate:
+  extends: .tofu
+  stage: lint
+  script:
+    - tofu init -backend=false -input=false
+    - tofu validate
+    - cd examples/basic && tofu init -backend=false -input=false && tofu validate
+
+tflint:
+  stage: lint
+  image:
+    name: ghcr.io/terraform-linters/tflint:v0.66.0
+    entrypoint: [""]
+  script:
+    - tflint --init
+    - tflint --format compact
+
+shellcheck:
+  stage: lint
+  image:
+    name: $TOFU_IMAGE
+    entrypoint: [""]
+  script:
+    - apk add --no-cache shellcheck
+    - scripts/render-boot-scripts.sh /tmp/boot-scripts
+    - shellcheck -s sh /tmp/boot-scripts/*.sh
+
+test:
+  extends: .tofu
+  stage: test
+  script:
+    - tofu init -backend=false -input=false
+    - tofu test
