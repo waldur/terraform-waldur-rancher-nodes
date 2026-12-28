@@ -143,6 +143,12 @@ Credentials come from the environment: `WALDUR_API_URL` and `WALDUR_ACCESS_TOKEN
 - **Terminations are awaited.** Destroy and scale-down wait for the termination order up to
   `delete_timeout` (30 minutes by default) and fail if it fails; a retried destroy resumes the same
   order.
+- **Tenant quotas are checked, not changed.** The plan fails when a datacenter's nodes need more
+  `vcpu`, `ram`, `storage`, `instances` or `volumes` than its tenant's limits (`-1` is unlimited),
+  before any VM is ordered, unless the cluster does not grow beyond what the tenant already uses (so a
+  cluster can always be scaled down, also after its limits were lowered). The tenant belongs to its owner, so the module never raises limits: ask
+  the owner to raise them in Waldur. Only the cluster's own nodes are counted; quota taken by other
+  workloads in the tenant is caught when Waldur refuses the VM order.
 - **Lookups match exactly one object.** A tenant with several subnets needs `subnet_name`; flavor,
   image, security group and volume type names must be unique in the tenant. Give the image by
   UUID while an old and a new image share its name.
