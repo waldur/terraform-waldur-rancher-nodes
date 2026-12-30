@@ -23,6 +23,8 @@ command line. Status: proof of concept.
 4. **Rancher takes over.** It hands the node its RKE2 plan and reports the node's health. The
    module's state only tracks the VMs.
 
+See [docs/architecture.md](docs/architecture.md) for diagrams of the components and the workflow.
+
 The cloud-init is a port of `BuildRancherAgentUserData` from waldur/cluster-api-provider-waldur.
 
 ## Usage
@@ -53,7 +55,8 @@ tested with Crossplane 2.5 and provider-opentofu 1.2.0 (namespaced `opentofu.m.u
 the module's outputs appear as objects in the Workspace's `status.atProvider.outputs`.
 
 Credentials come from the environment: `WALDUR_API_URL` and `WALDUR_ACCESS_TOKEN` for Waldur,
-`VAULT_ADDR` and `VAULT_TOKEN` for Vault.
+`VAULT_ADDR` and `VAULT_TOKEN` for Vault. See [docs/credentials.md](docs/credentials.md) for the
+permissions each token needs.
 
 ### Inputs
 
