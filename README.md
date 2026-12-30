@@ -6,7 +6,7 @@ OpenStack tenants that already exist. Each VM registers itself with Rancher at f
 
 It is meant to run as a Crossplane `Workspace` of
 [provider-opentofu](https://github.com/upbound/provider-opentofu), and works the same from the
-command line. Status: proof of concept (waldur/waldur-mastermind#1815).
+command line. Status: proof of concept.
 
 ## How it works
 
@@ -29,7 +29,7 @@ The cloud-init is a port of `BuildRancherAgentUserData` from waldur/cluster-api-
 
 ```hcl
 module "nodes" {
-  source = "git::https://code.opennodecloud.com/waldur/terraform-waldur-rancher-nodes.git?ref=v0.1.0"
+  source = "git::https://github.com/waldur/terraform-waldur-rancher-nodes.git?ref=v0.1.0"
 
   cluster_name = "demo"
   datacenters = {
@@ -133,7 +133,7 @@ Credentials come from the environment: `WALDUR_API_URL` and `WALDUR_ACCESS_TOKEN
 - **A killed apply orders again (tested).** When provider-opentofu's pod dies while an apply
   waits for a VM order, the order was never recorded in the state, so the next reconcile orders the
   VM again: a duplicate with the same name and SecretID, while the Workspace stays `Ready`. Check
-  Waldur for orphans after provider restarts during applies (waldur/terraform-provider-waldur#1). Restarting it between applies is
+  Waldur for orphans after provider restarts during applies. Restarting it between applies is
   harmless: the state is read back from its Secret and nothing is ordered again.
 - **provider-opentofu kills long applies.** Its `--timeout` (20 minutes by default) ends the whole
   `tofu` process, which is worse than a timed-out wait: the state may not be saved and the lock is
@@ -214,3 +214,7 @@ tofu init -backend=false && tofu validate
 tofu test                       # mocked providers; no Waldur or Vault needed
 tflint --init && tflint
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -16,7 +16,7 @@ spec:
     source: Remote
     # A private repository needs git credentials in the ProviderConfig
     # (spec.credentials, filename .git-credentials).
-    module: git::https://code.opennodecloud.com/waldur/terraform-waldur-rancher-nodes.git?ref=v0.1.0
+    module: git::https://github.com/waldur/terraform-waldur-rancher-nodes.git?ref=v0.1.0
     env:
       - {name: WALDUR_API_URL, secretKeyRef: {name: rancher-nodes-credentials, key: WALDUR_API_URL}}
       - {name: WALDUR_ACCESS_TOKEN, secretKeyRef: {name: rancher-nodes-credentials, key: WALDUR_ACCESS_TOKEN}}
